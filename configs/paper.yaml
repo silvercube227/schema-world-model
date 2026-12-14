@@ -1,0 +1,63 @@
+# Faithful TwoRoom config for a CUDA GPU (RunPod / Colab).
+# Values follow the released code (lucas-maes/le-wm @ 8edfeb3) wherever it differs
+# from the paper text; every such difference is listed in the README.
+
+name: paper
+seed: 3072
+
+img_size: 224          # paper + code
+history_size: 3        # code and released TwoRoom checkpoint (paper text says 1 for TwoRoom)
+num_preds: 1
+frameskip: 5
+action_dim: 2
+
+model:
+  embed_dim: 192
+  patch_size: 14
+  encoder_depth: 12      # ViT-Tiny
+  encoder_heads: 3
+  projector_hidden_dim: 2048
+  predictor:
+    depth: 6
+    heads: 16
+    dim_head: 64
+    mlp_dim: 2048
+    dropout: 0.1
+    emb_dropout: 0.0
+
+loss:
+  sigreg_weight: 0.09    # code (paper: 0.1)
+  knots: 17              # code: 17 nodes on [0, 3] (paper: nodes on [0.2, 4])
+  num_proj: 1024
+
+data:
+  episodes: 10000        # paper
+  max_episode_steps: 100
+  action_noise: 2.0      # stable-worldmodel collect_tworooms.py
+  train_split: 0.9
+
+train:
+  epochs: 100            # code default (paper text: 10)
+  batch_size: 128
+  lr: 5.0e-5
+  weight_decay: 1.0e-3
+  grad_clip: 1.0
+  warmup_frac: 0.01      # stable-pretraining default for LinearWarmupCosineAnnealingLR
+  bf16: true             # CUDA only; ignored on MPS / CPU
+  log_every: 50
+  eval_every_epochs: 10  # planning success (50 episodes) logged to TensorBoard
+  save_every_epochs: 10
+
+plan:
+  horizon: 5
+  receding_horizon: 5
+  action_block: 5
+  num_samples: 300
+  topk: 30
+  n_steps: 30            # code default (paper text: 10 for TwoRoom)
+  var_scale: 1.0
+
+eval:
+  goal_offset: 25
+  budget: 50
+  seed: 42
