@@ -2,7 +2,7 @@ import numpy as np
 import torch
 
 from lewm.common import load_config
-from lewm.plan import cem_plan, sample_eval_rows
+from lewm.plan import cem_plan, random_policy_success, sample_eval_rows
 
 CFG = load_config("configs/paper.yaml")
 
@@ -35,3 +35,10 @@ def test_eval_rows_leave_room_for_the_goal():
     for r in rows:
         ep = np.searchsorted(ends, r, side="right")
         assert r + 25 < ends[ep] and r >= starts[ep]  # goal row is in the same episode
+
+
+def test_random_policy_sometimes_reaches_nearby_goals():
+    from lewm.tworoom import collect
+
+    rate = random_policy_success(collect(episodes=40, seed=0), CFG, episodes=100)
+    assert 5 < rate < 50  # goals are 25 expert steps away, often close enough to stumble on

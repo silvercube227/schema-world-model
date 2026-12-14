@@ -97,29 +97,58 @@ def evaluate(model, data: dict, cfg: dict, device, episodes: int) -> dict:
     }
 
 
+def random_policy_success(data: dict, cfg: dict, episodes: int) -> float:
+    """Success rate (percent) of uniformly random actions on the same episodes: the floor."""
+    e = cfg["eval"]
+    rng = np.random.default_rng(e["seed"])
+    env = TwoRoomEnv()
+    env.reset(seed=0)
+    wins = 0
+    for row in sample_eval_rows(data, episodes, e["goal_offset"], e["seed"]):
+        env._set_state(data["pos"][row])
+        env._set_goal_state(data["pos"][row + e["goal_offset"]])
+        for _ in range(e["budget"]):
+            if env.step(rng.uniform(-1, 1, cfg["action_dim"]).astype(np.float32))[2]:
+                wins += 1
+                break
+    return 100.0 * wins / episodes
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Planning success of a checkpoint on TwoRoom.")
     parser.add_argument("--config", required=True)
-    parser.add_argument("--weights", required=True)
+    parser.add_argument("--weights", help="checkpoint to evaluate; omit for the random-policy floor")
     parser.add_argument("--episodes", type=int, nargs="+", default=[50, 500])
     parser.add_argument("--cem-steps", type=int, help="override plan.n_steps")
+    parser.add_argument("--seed", type=int, help="override eval.seed: which episodes, and the planner's noise")
     parser.add_argument("--out", help="write results to this JSON file")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     if args.cem_steps:
         cfg["plan"]["n_steps"] = args.cem_steps
+    if args.seed is not None:
+        cfg["eval"]["seed"] = args.seed
+    data = load_data(cfg)
+    if not args.weights:
+        for n in args.episodes:
+            print(f"random policy, {n} episodes: {random_policy_success(data, cfg, n):.1f}% success")
+        raise SystemExit
     device = pick_device()
     model = build_model(cfg)
     load_weights(model, args.weights)
     model.to(device)
-    data = load_data(cfg)
 
     results = []
     for n in args.episodes:
         t = time.time()
         r = evaluate(model, data, cfg, device, n)
-        r.update(weights=args.weights, cem_steps=cfg["plan"]["n_steps"], seconds=round(time.time() - t, 1))
+        r.update(
+            weights=args.weights,
+            cem_steps=cfg["plan"]["n_steps"],
+            seed=cfg["eval"]["seed"],
+            seconds=round(time.time() - t, 1),
+        )
         print(r, flush=True)
         results.append(r)
     if args.out:
