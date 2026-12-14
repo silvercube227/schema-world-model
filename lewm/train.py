@@ -14,7 +14,7 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from lewm.common import load_config, pick_device, seed_everything
-from lewm.model import build_model, build_sigreg, lewm_loss
+from lewm.model import build_model, build_sigreg, lewm_loss, load_weights
 from lewm.plan import evaluate
 from lewm.tworoom import Windows, load_data
 
@@ -44,6 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description="Train LeWM on TwoRoom.")
     parser.add_argument("--config", required=True)
     parser.add_argument("--resume", action="store_true", help="continue from checkpoints/<name>/last.pt")
+    parser.add_argument("--init", help="start from these weights instead of a random initialisation")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -55,7 +56,10 @@ def main():
 
     data = load_data(cfg)
     windows = Windows(data, cfg, device)
-    model = build_model(cfg).to(device)
+    model = build_model(cfg)
+    if args.init:
+        load_weights(model, args.init)
+    model.to(device)
     sigreg = build_sigreg(cfg).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
 
