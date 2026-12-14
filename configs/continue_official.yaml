@@ -1,11 +1,11 @@
 # Check of the training step at full resolution: continue the authors' checkpoint
-# with our loop for a few hundred steps (run with --init). A correct objective
-# leaves a converged model where it is. Not a from-scratch result.
+# with our loop for about 190 steps (run with --init) and see whether the loss,
+# planning success and position probe hold. Not a from-scratch result.
 base: paper.yaml
 name: continue_official
 
 data:
-  episodes: 300          # ~310 steps at batch 64
+  episodes: 300          # about 190 steps at batch 64
 
 train:
   epochs: 1
