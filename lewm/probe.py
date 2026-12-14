@@ -24,8 +24,9 @@ from lewm.common import load_config, pick_device, seed_everything
 from lewm.model import build_model, load_weights
 from lewm.tworoom import AGENT_COLOR, AGENT_RADIUS, Renderer, action_stats, load_data, preprocess
 
-COLOURS = {"red (trained)": (255, 0, 0), "orange": (255, 128, 0), "magenta": (255, 0, 255),
-           "green": (0, 200, 0), "blue": (0, 0, 255), "black": (0, 0, 0)}  # fmt: skip
+# "yellow (paper)" is read off the paper's Fig. 11 example frames (approximate).
+COLOURS = {"red (trained)": (255, 0, 0), "orange": (255, 128, 0), "yellow (paper)": (255, 225, 0),
+           "magenta": (255, 0, 255), "green": (0, 200, 0), "blue": (0, 0, 255), "black": (0, 0, 0)}  # fmt: skip
 
 
 @torch.inference_mode()
@@ -235,18 +236,22 @@ def run_colour(model, renderer, data, cfg, out_dir, device, n_traj=100, steps=90
     policy = ExpertPolicy(action_noise=cfg["data"]["action_noise"], seed=0)
     policy.set_env(env)
     k, kp = steps // fs, perturb_step // fs
-    red, blue = AGENT_COLOR, (0, 0, 255)
-    curves = {"no perturbation": [], "agent colour": [], "agent teleport": []}
-    for seed in range(n_traj):
-        while True:
-            _, info = env.reset(seed=10_000_000 + seed + 1000 * len(curves["no perturbation"]))
+    red = AGENT_COLOR
+    recolours = {f"agent turns {n.split()[0]}": COLOURS[n] for n in ("yellow (paper)", "blue")}
+    curves = {"no perturbation": [], **{n: [] for n in recolours}, "agent teleport": []}
+    reset_seed = 10_000_000  # away from the seeds the training data used
+    for _ in range(n_traj):
+        while True:  # same target constraint as data collection
+            _, info = env.reset(seed=reset_seed)
+            reset_seed += 1
             if env._constrain_target_by_min_steps(info["goal_state"]):
                 break
         start, goal = info["state"].copy(), info["goal_state"].copy()
         pos, act = rollout_positions(env, policy, start, goal, steps)
         curves["no perturbation"].append(surprise(model, renderer, pos, act, cfg, a_mean, a_std, [red] * (k + 1), device))
-        recoloured = [red] * kp + [blue] * (k + 1 - kp)
-        curves["agent colour"].append(surprise(model, renderer, pos, act, cfg, a_mean, a_std, recoloured, device))
+        for name, rgb in recolours.items():
+            recoloured = [red] * kp + [rgb] * (k + 1 - kp)
+            curves[name].append(surprise(model, renderer, pos, act, cfg, a_mean, a_std, recoloured, device))
         jump = data["pos"][rng.integers(len(data["pos"]))]  # a random reachable position
         pos2, act2 = rollout_positions(env, policy, jump, goal, steps - perturb_step)
         pos_t = np.concatenate([pos[:perturb_step], pos2])
@@ -282,17 +287,17 @@ def run_colour(model, renderer, data, cfg, out_dir, device, n_traj=100, steps=90
         "surprise": {n: {"mean": v.mean(0).tolist(), "std": v.std(0).tolist()} for n, v in curves.items()},
         "surprise_env_steps": steps_axis,
         "perturbation_at_env_step": perturb_step,
-        "test_at_perturbation": {"agent colour": paired("agent colour"), "agent teleport": paired("agent teleport")},
+        "test_at_perturbation": {n: paired(n) for n in curves if n != "no perturbation"},
         "recolour": recolour,
         "latent_change_by_agent_shift_px": dict(zip(map(str, shifts), move)),
         "trajectories": n_traj,
     }
     fig, ax = plt.subplots(1, 3, figsize=(16, 3.9))
-    for (name, v), c in zip(curves.items(), ("gray", "tab:blue", "tab:red")):
+    for (name, v), c in zip(curves.items(), ("gray", "goldenrod", "tab:blue", "tab:red")):
         ax[0].plot(steps_axis, v.mean(0), color=c, label=name)
-        ax[0].fill_between(steps_axis, v.mean(0) - v.std(0), v.mean(0) + v.std(0), color=c, alpha=0.15)
+        ax[0].fill_between(steps_axis, np.maximum(v.mean(0) - v.std(0), 1.0), v.mean(0) + v.std(0), color=c, alpha=0.15)
     ax[0].axvline(perturb_step, color="gray", ls="--")
-    ax[0].set(title=f"Surprise ({n_traj} trajectories)", xlabel="environment step", ylabel="prediction error (sum sq.)")
+    ax[0].set(title=f"Surprise ({n_traj} trajectories)", xlabel="environment step", ylabel="prediction error (sum sq.)", yscale="log")
     ax[0].legend()
     names = [r["colour"] for r in recolour]
     ax[1].bar(names, [r["equivalent_agent_shift_px"] for r in recolour], color=[np.array(COLOURS[n]) / 255 for n in names], edgecolor="k")
