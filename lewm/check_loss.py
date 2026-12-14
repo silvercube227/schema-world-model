@@ -2,8 +2,9 @@
 
 With the authors' weights the prediction loss should sit far below "predict no
 change", and feeding the actions any other way (shifted in time, shuffled, not
-normalised) should make it worse. If our clip indexing or action normalisation
-differed from what the model was trained on, "as trained" would not be the best row.
+normalised, rescaled, offset) should make it worse. If our clip indexing or action
+normalisation differed from what the model was trained on, "as trained" would not
+be the best row.
 
     python -m lewm.check_loss --config configs/paper.yaml --weights checkpoints/official_tworoom/weights.pt
 """
@@ -44,6 +45,12 @@ def main():
     variants = {f"actions shifted {k:+d} rows": (lambda s, a, k=k: shifted(s, k)) for k in (-5, -1, 1, 5)}
     variants["actions shuffled across clips"] = lambda s, a: a[torch.randperm(len(a)).to(device)]
     variants["actions not normalised"] = lambda s, a: (a.reshape(len(a), -1, 2) * std + mean).reshape(a.shape)
+    for scale in (0.9, 1.1):
+        variants[f"actions scaled by {scale}"] = lambda s, a, scale=scale: a * scale
+    for axis, name in enumerate("xy"):  # a block is (x, y) repeated `frameskip` times
+        on_axis = torch.arange(cfg["frameskip"] * cfg["action_dim"], device=device) % 2 == axis
+        for b in (-0.1, 0.1):
+            variants[f"action {name} offset by {b:+.1f}"] = lambda s, a, on_axis=on_axis, b=b: a + b * on_axis
 
     rows = ["as trained", *variants, "predict no change", "sigreg", "sigreg of a true Gaussian", "emb std"]
     sums = dict.fromkeys(rows, 0.0)
