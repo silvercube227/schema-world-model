@@ -98,6 +98,13 @@ def preprocess(frames_u8: torch.Tensor, img_size: int) -> torch.Tensor:
     return x
 
 
+def action_stats(data: dict):
+    """Per-dimension mean and std of the raw actions (NaN rows dropped), for z-scoring."""
+    action = torch.from_numpy(data["action"])
+    action = action[~torch.isnan(action).any(dim=1)]
+    return action.mean(0), action.std(0)
+
+
 class Windows:
     """Training clips, indexed like stable_worldmodel.data.Dataset.
 
@@ -117,11 +124,9 @@ class Windows:
             [off + np.arange(n - span + 1) for off, n in zip(offsets, lengths) if n >= span]
         )
 
-        action = torch.from_numpy(data["action"])
-        valid = ~torch.isnan(action).any(dim=1)
-        self.action_mean = action[valid].mean(0)
-        self.action_std = action[valid].std(0)
-        self.action = torch.nan_to_num((action - self.action_mean) / self.action_std, 0.0).to(device)
+        self.action_mean, self.action_std = action_stats(data)
+        action = (torch.from_numpy(data["action"]) - self.action_mean) / self.action_std
+        self.action = torch.nan_to_num(action, 0.0).to(device)
         self.pos = torch.from_numpy(data["pos"]).to(device)
 
         g = torch.Generator().manual_seed(cfg["seed"])
