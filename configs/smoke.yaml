@@ -1,0 +1,15 @@
+# A few-minute check that the whole loop runs: data, loss, logging, planning eval.
+# Not a result. Everything not listed here comes from paper.yaml.
+base: paper.yaml
+name: smoke
+
+img_size: 112            # a quarter of the image tokens (8x8 patches instead of 16x16)
+
+data:
+  episodes: 300
+
+train:
+  epochs: 2
+  log_every: 10
+  eval_every_epochs: 2
+  save_every_epochs: 2
