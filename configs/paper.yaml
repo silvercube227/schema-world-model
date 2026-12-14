@@ -34,6 +34,7 @@ data:
   episodes: 10000        # paper
   max_episode_steps: 100
   action_noise: 2.0      # stable-worldmodel collect_tworooms.py
+  target_other_room: false  # released env; true gives the paper's 92-step episodes (README)
   train_split: 0.9
 
 train:

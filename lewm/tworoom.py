@@ -16,15 +16,23 @@ AGENT_COLOR = (255, 0, 0)  # env default
 AGENT_RADIUS = 7.0  # env default
 
 
-def collect(episodes: int, seed: int, max_episode_steps: int = 100, action_noise: float = 2.0) -> dict:
+def collect(
+    episodes: int,
+    seed: int,
+    max_episode_steps: int = 100,
+    action_noise: float = 2.0,
+    target_other_room: bool = False,
+) -> dict:
     """Roll out the noisy scripted policy, as stable-worldmodel's collect_tworooms.py does.
 
     Rows of one episode are states s_0..s_L with the action taken from each state;
     the last row has no action and stores NaN (the released training code maps NaN to 0).
 
-    Targets are resampled until the env's own `_constrain_target_by_min_steps` accepts
-    them (other room, at least 25 steps away). The released env has that constraint
-    commented out; with it on, episodes average 92 steps as the paper reports (64 without).
+    `target_other_room` resamples targets until the env's own
+    `_constrain_target_by_min_steps` accepts them (other room, at least 25 steps away).
+    The released env has that constraint commented out, and the released checkpoint
+    fits data collected without it (63 steps per episode on average). With it,
+    episodes average 92 steps, the figure the paper reports.
     """
     env = TwoRoomEnv()
     policy = ExpertPolicy(action_noise=action_noise, action_repeat_prob=0.05, seed=seed)
@@ -35,7 +43,7 @@ def collect(episodes: int, seed: int, max_episode_steps: int = 100, action_noise
         while True:
             _, info = env.reset(seed=reset_seed)
             reset_seed += 1
-            if env._constrain_target_by_min_steps(info["goal_state"]):
+            if not target_other_room or env._constrain_target_by_min_steps(info["goal_state"]):
                 break
         start = len(pos)
         pos.append(info["state"].copy())
@@ -152,10 +160,13 @@ def load_data(cfg: dict) -> dict:
     import os
 
     d = cfg["data"]
-    path = f"data/tworoom_{d['episodes']}ep_seed{cfg['seed']}.npz"
+    suffix = "_otherroom" if d["target_other_room"] else ""
+    path = f"data/tworoom_{d['episodes']}ep_seed{cfg['seed']}{suffix}.npz"
     if not os.path.exists(path):
         os.makedirs("data", exist_ok=True)
-        data = collect(d["episodes"], cfg["seed"], d["max_episode_steps"], d["action_noise"])
+        data = collect(
+            d["episodes"], cfg["seed"], d["max_episode_steps"], d["action_noise"], d["target_other_room"]
+        )
         np.savez(path, **data)
     return dict(np.load(path))
 

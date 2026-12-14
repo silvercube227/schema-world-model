@@ -1,0 +1,8 @@
+# paper.yaml on data with the target constraint that the paper's 92-step episodes
+# imply (target in the other room, at least 25 steps away). The released env has
+# that constraint switched off, and paper.yaml follows the released env.
+base: paper.yaml
+name: paper_otherroom
+
+data:
+  target_other_room: true

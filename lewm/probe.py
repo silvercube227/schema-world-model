@@ -241,7 +241,7 @@ def run_colour(model, renderer, data, cfg, out_dir, device, n_traj=100, steps=90
     curves = {"no perturbation": [], **{n: [] for n in recolours}, "agent teleport": []}
     reset_seed = 10_000_000  # away from the seeds the training data used
     for _ in range(n_traj):
-        while True:  # same target constraint as data collection
+        while True:  # target in the other room, so the episode is long enough to perturb
             _, info = env.reset(seed=reset_seed)
             reset_seed += 1
             if env._constrain_target_by_min_steps(info["goal_state"]):

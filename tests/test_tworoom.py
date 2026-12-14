@@ -42,9 +42,11 @@ def test_collect_is_seeded_and_ends_each_episode_with_nan_action():
     assert np.abs(a["action"][~nan_rows]).max() <= 1.0
 
 
-def test_collected_episodes_match_paper_length():
-    lengths = collect(episodes=200, seed=0)["lengths"]
-    assert 85 < lengths.mean() - 1 < 99  # paper: 92 steps on average (rows = steps + 1)
+def test_episode_length_with_and_without_the_target_constraint():
+    released = collect(episodes=200, seed=0)["lengths"]
+    assert 55 < released.mean() - 1 < 72  # released env: 63 steps on average (rows = steps + 1)
+    constrained = collect(episodes=200, seed=0, target_other_room=True)["lengths"]
+    assert 85 < constrained.mean() - 1 < 99  # paper: 92 steps on average
 
 
 def test_windows_match_upstream_clip_indexing():
