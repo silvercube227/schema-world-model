@@ -164,9 +164,13 @@ checkpoint not trained to convergence. An earlier version of this README listed 
 normalisation as ruled out. That was wrong: check 1 tested the 10,000-episode statistics, not the
 300-episode ones that check 2 trains with.
 
-For later work: score a checkpoint with the action statistics of the data it was trained on. A
+A checkpoint has to be scored with the action statistics of the data it was trained on: a
 different sample of the same distribution is enough to move the loss (0.018 standard deviations
-of the mean: 1.8 times in eval mode).
+of the mean: 1.8 times in eval mode). `lewm.train` therefore computes the statistics over every
+row of its dataset, as released, and stores them in each checkpoint. `lewm.plan` and `lewm.probe`
+use the stored ones whatever dataset their config loads. The authors' weights carry none, so
+they get the statistics of the config's dataset, and both tools say so when that happens.
+`lewm.check_loss` and `lewm.check_bn` still take them from the config's dataset.
 
 **Why check 1 reports 0.065 and check 2 starts at 0.031 for the same weights: BatchNorm mode.**
 Check 1 runs in eval mode, which normalises with the running statistics stored in the checkpoint.
@@ -222,7 +226,7 @@ prediction loss three ways:
 
 ```bash
 uv sync                      # Python 3.12, PyTorch; picks cuda > mps > cpu at run time
-uv run pytest                # 19 tests, about 10 seconds
+uv run pytest                # 24 tests, 10 to 30 seconds
 
 # Authors' checkpoint (72 MB) and the results table
 uv run huggingface-cli download quentinll/lewm-tworooms weights.pt config.json \
@@ -278,10 +282,15 @@ cached in `data/`. `data/`, `checkpoints/` and `runs/` are git-ignored. The Pyth
 ### First GPU run: 10 epochs on RunPod (prepared, not started)
 
 `configs/paper_10ep.yaml` is `paper.yaml` (224 px, batch 128, bf16, 10,000 episodes with the target
-constraint) on the 10-epoch schedule the paper text describes: 51,750 steps. Planning success on 50
-episodes is logged after every epoch with refreshed BatchNorm statistics, and `epoch_5.pt` and
-`epoch_10.pt` are saved. `paper.yaml` itself keeps the released 100-epoch schedule (517,500 steps),
-with planning logged and a checkpoint saved every 10 epochs.
+constraint) on the 10-epoch schedule the paper text describes: 51,750 steps. After every epoch,
+planning success on 50 episodes is logged with refreshed BatchNorm statistics and a checkpoint is
+saved (`epoch_1.pt` to `epoch_10.pt`, 72 MB each). `paper.yaml` itself keeps the released 100-epoch
+schedule (517,500 steps), with planning logged and a checkpoint saved every 10 epochs.
+
+`--seed N` trains with another seed for the initialisation, batch order and dropout, and writes to
+`runs/<name>_seed<N>` and `checkpoints/<name>_seed<N>`. The dataset and the train/val split stay
+those of the config. The seed is printed in the first log line, written to TensorBoard and stored
+in every checkpoint; without the option it is the config's 3072.
 
 Pod: one L40S (48 GB), a PyTorch template, 30 GB container disk, SSH over exposed TCP.
 
@@ -297,8 +306,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env
 uv sync
 nvidia-smi --query-gpu=name,driver_version --format=csv
 uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available())"   # must print True
-uv run pytest
-uv run python -m lewm.train --config configs/smoke.yaml        # its first line must say device=cuda
+uv run pytest                                                  # 23 passed, 1 skipped (no authors' checkpoint on the pod)
+uv run python -m lewm.train --config configs/smoke.yaml        # must print device=cuda seed=3072
 
 # The run. Each log line prints frames/s: training hours = 7,360 / frames per second
 nohup uv run python -m lewm.train --config configs/paper_10ep.yaml > train_10ep.log 2>&1 &
@@ -314,8 +323,8 @@ uv run python -m lewm.probe position --config configs/paper_10ep.yaml --weights 
 # On the Mac: fetch the results, then terminate the pod (a stopped pod still bills for its disk)
 scp -P <port> -r root@<pod-ip>:/workspace/schema-world-model/runs/paper_10ep runs/
 scp -P <port> root@<pod-ip>:/workspace/schema-world-model/train_10ep.log runs/paper_10ep/
-mkdir -p checkpoints/paper_10ep
-scp -P <port> root@<pod-ip>:/workspace/schema-world-model/checkpoints/paper_10ep/epoch_10.pt checkpoints/paper_10ep/
+mkdir -p checkpoints/paper_10ep                                # ten checkpoints, 720 MB
+scp -P <port> "root@<pod-ip>:/workspace/schema-world-model/checkpoints/paper_10ep/epoch_*.pt" checkpoints/paper_10ep/
 ```
 
 The lockfile installs PyTorch 2.15 with CUDA 13 libraries on Linux, which need a recent NVIDIA
@@ -424,6 +433,7 @@ Our own departures from the released pipeline:
 | Frames | stored as pixels | positions stored, frames drawn on demand | 10 MB instead of about 95 GB raw; pixel-identical on CPU, at most 1 grey level on 0.04% of pixels on MPS |
 | Planner | `CEMSolver` + `WorldModelPolicy` + `World.evaluate` | 40-line re-implementation, official `get_cost` for the cost | fewer dependencies; checked against the paper through the authors' checkpoint |
 | Evaluation episodes and action statistics | from the authors' dataset | from our regenerated dataset | we do not have theirs; check 1 shows the statistics agree |
+| Action statistics at evaluation | fitted on the dataset loaded at evaluation | stored in the checkpoint at training time and reused | another sample's statistics move the loss; see check 2 |
 | Evaluation size | 50 episodes | 50 and 500 | 50 is too noisy for a 10% tolerance |
 | `transformers` | version at release time | pinned to 4.x | 5.x renames ViT parameters and the checkpoint no longer loads |
 | Probing protocol | not specified | 20,000 train and 5,000 test frames from disjoint episodes, standardised targets, least-squares linear probe, 2x256 MLP | ours |
@@ -453,5 +463,5 @@ lewm/probe.py                   position, small-object and colour probes
 lewm/check_loss.py              check 1: a checkpoint through our batches and loss
 lewm/check_bn.py                eval-mode loss against BatchNorm running statistics
 lewm/plot_run.py                TensorBoard scalars to a PNG
-tests/                          19 tests
+tests/                          24 tests
 ```
