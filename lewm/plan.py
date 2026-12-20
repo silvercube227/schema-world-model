@@ -17,7 +17,7 @@ from stable_worldmodel.envs.two_room import TwoRoomEnv
 
 from lewm.common import load_config, pick_device
 from lewm.model import build_model, load_weights
-from lewm.tworoom import action_stats, load_data, preprocess
+from lewm.tworoom import load_data, preprocess, stored_action_stats
 
 
 @torch.inference_mode()
@@ -58,12 +58,15 @@ def sample_eval_rows(data: dict, episodes: int, goal_offset: int, seed: int) -> 
 
 
 @torch.inference_mode()
-def evaluate(model, data: dict, cfg: dict, device, episodes: int) -> dict:
-    """Planning success rate (percent) over `episodes` dataset-seeded goals."""
+def evaluate(model, data: dict, cfg: dict, device, episodes: int, stats) -> dict:
+    """Planning success rate (percent) over `episodes` dataset-seeded goals.
+
+    stats: the action (mean, std) the model was trained with; plans are in those units.
+    """
     model.eval()
     e, p = cfg["eval"], cfg["plan"]
     rows = sample_eval_rows(data, episodes, e["goal_offset"], e["seed"])
-    a_mean, a_std = (t.to(device) for t in action_stats(data))
+    a_mean, a_std = (t.to(device) for t in stats)
     generator = torch.Generator(device=device).manual_seed(e["seed"])
     env = TwoRoomEnv()
     env.reset(seed=0)
@@ -136,13 +139,13 @@ if __name__ == "__main__":
         raise SystemExit
     device = pick_device()
     model = build_model(cfg)
-    load_weights(model, args.weights)
+    stats = stored_action_stats(load_weights(model, args.weights), data)
     model.to(device)
 
     results = []
     for n in args.episodes:
         t = time.time()
-        r = evaluate(model, data, cfg, device, n)
+        r = evaluate(model, data, cfg, device, n, stats)
         r.update(
             weights=args.weights,
             cem_steps=cfg["plan"]["n_steps"],

@@ -22,7 +22,7 @@ from stable_worldmodel.envs.two_room import ExpertPolicy, TwoRoomEnv
 
 from lewm.common import load_config, pick_device, seed_everything
 from lewm.model import build_model, load_weights
-from lewm.tworoom import AGENT_COLOR, AGENT_RADIUS, Renderer, action_stats, load_data, preprocess
+from lewm.tworoom import AGENT_COLOR, AGENT_RADIUS, Renderer, load_data, preprocess, stored_action_stats
 
 # "yellow (paper)" is read off the paper's Fig. 11 example frames (approximate).
 COLOURS = {"red (trained)": (255, 0, 0), "orange": (255, 128, 0), "yellow (paper)": (255, 225, 0),
@@ -103,7 +103,7 @@ def position_probes(model, renderer, data, cfg):
 # ---------------------------------------------------------------- small moving objects
 
 
-def run_small(model, renderer, data, cfg, out_dir):
+def run_small(model, renderer, data, cfg, out_dir, stats):
     """Shrink the agent below its trained size (std 7 px) and see what the latent keeps.
 
     presence: latent distance between a frame and the empty room, relative to the typical
@@ -135,7 +135,7 @@ def run_small(model, renderer, data, cfg, out_dir):
             "probe_r_refit": score(refit(zs(z)), y_test)["r"],
         })  # fmt: skip
 
-    pred_err = one_step_error(model, renderer, data, cfg)
+    pred_err = one_step_error(model, renderer, data, cfg, stats)
     motion = []
     direction = torch.tensor([[1.0, 0.0]])
     centre = torch.from_numpy(pos_test).clamp(40, 184)  # stay clear of the outer walls
@@ -167,11 +167,11 @@ def run_small(model, renderer, data, cfg, out_dir):
 
 
 @torch.inference_mode()
-def one_step_error(model, renderer, data, cfg, n=512, seed=0) -> float:
+def one_step_error(model, renderer, data, cfg, stats, n=512, seed=0) -> float:
     """Mean L2 norm of (predicted next embedding - actual), on unperturbed dataset clips."""
     from lewm.tworoom import Windows
 
-    windows = Windows(data, cfg, renderer.device)
+    windows = Windows(data, cfg, renderer.device, stats)
     g = torch.Generator().manual_seed(seed)
     starts = windows.val[torch.randperm(len(windows.val), generator=g)[:n].to(renderer.device)]
     pixels, action = windows.batch(starts)
@@ -220,7 +220,7 @@ def surprise(model, renderer, pos, act, cfg, a_mean, a_std, colours, device) -> 
     return np.array(out)
 
 
-def run_colour(model, renderer, data, cfg, out_dir, device, n_traj=100, steps=90, perturb_step=50):
+def run_colour(model, renderer, data, cfg, out_dir, device, stats, n_traj=100, steps=90, perturb_step=50):
     """Appearance-only change vs. a physical violation.
 
     surprise: predictor error along expert trajectories that are (a) left alone, (b) recoloured
@@ -230,7 +230,7 @@ def run_colour(model, renderer, data, cfg, out_dir, device, n_traj=100, steps=90
               probe fitted on the trained colour still reads the position.
     """
     fs = cfg["frameskip"]
-    a_mean, a_std = action_stats(data)
+    a_mean, a_std = stats
     rng = np.random.default_rng(0)
     env = TwoRoomEnv()
     policy = ExpertPolicy(action_noise=cfg["data"]["action_noise"], seed=0)
@@ -340,13 +340,13 @@ if __name__ == "__main__":
     seed_everything(cfg["seed"])
     device = pick_device()
     model = build_model(cfg)
-    load_weights(model, args.weights)
-    model.to(device).eval()
     data, renderer = load_data(cfg), Renderer(device)
+    stats = stored_action_stats(load_weights(model, args.weights), data)
+    model.to(device).eval()
     out_dir = args.out or f"runs/{cfg['name']}/probes"
     if args.probe == "position":
         run_position(model, renderer, data, cfg, out_dir)
     elif args.probe == "small":
-        run_small(model, renderer, data, cfg, out_dir)
+        run_small(model, renderer, data, cfg, out_dir, stats)
     else:
-        run_colour(model, renderer, data, cfg, out_dir, device)
+        run_colour(model, renderer, data, cfg, out_dir, device, stats)

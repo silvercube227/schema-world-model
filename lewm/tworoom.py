@@ -113,15 +113,29 @@ def action_stats(data: dict):
     return action.mean(0), action.std(0)
 
 
+def stored_action_stats(ckpt: dict, data: dict):
+    """The action mean and std a checkpoint was trained with (`ckpt` is what `load_weights` returns).
+
+    Scoring a model with other statistics, even those of another sample of the same data,
+    moves its loss (README, check 2). Weights saved without statistics, such as the authors'
+    release, get those of `data`.
+    """
+    if "action_mean" in ckpt:
+        return ckpt["action_mean"], ckpt["action_std"]
+    print("no action statistics in these weights: using the dataset's", flush=True)
+    return action_stats(data)
+
+
 class Windows:
     """Training clips, indexed like stable_worldmodel.data.Dataset.
 
     Every (episode, start) with `num_steps * frameskip` rows left is one clip:
     frames at start, start+5, ... and all raw actions in between, grouped into
     blocks of `frameskip`. Clips are split 90/10 at random, as the released code does.
+    Actions are z-scored with `stats` (mean, std), by default those of every row of `data`.
     """
 
-    def __init__(self, data: dict, cfg: dict, device):
+    def __init__(self, data: dict, cfg: dict, device, stats=None):
         self.num_steps = cfg["history_size"] + cfg["num_preds"]
         self.frameskip = cfg["frameskip"]
         self.img_size = cfg["img_size"]
@@ -132,7 +146,7 @@ class Windows:
             [off + np.arange(n - span + 1) for off, n in zip(offsets, lengths) if n >= span]
         )
 
-        self.action_mean, self.action_std = action_stats(data)
+        self.action_mean, self.action_std = stats or action_stats(data)
         action = (torch.from_numpy(data["action"]) - self.action_mean) / self.action_std
         self.action = torch.nan_to_num(action, 0.0).to(device)
         self.pos = torch.from_numpy(data["pos"]).to(device)

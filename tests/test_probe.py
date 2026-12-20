@@ -1,7 +1,11 @@
 import numpy as np
+import pytest
 import torch
 
-from lewm.probe import fit_linear, fit_mlp, probe_split, score
+from lewm.common import load_config
+from lewm.model import build_model
+from lewm.probe import fit_linear, fit_mlp, one_step_error, probe_split, score
+from lewm.tworoom import Renderer, collect
 
 
 def test_linear_probe_recovers_a_linear_map():
@@ -25,3 +29,18 @@ def test_probe_split_keeps_test_rows_in_held_out_episodes():
     data = {"lengths": lengths, "pos": np.arange(5000 * 2, dtype=np.float32).reshape(5000, 2)}
     train, test = probe_split(data, n_train=1000, n_test=200)
     assert train[:, 0].max() < 2 * 4500 <= test[:, 0].min()  # first 90 episodes vs last 10
+
+
+def test_one_step_error_normalises_actions_with_the_statistics_it_is_given():
+    torch.manual_seed(0)
+    cfg = {**load_config("configs/paper.yaml"), "img_size": 28}
+    model, renderer = build_model(cfg).eval(), Renderer("cpu")
+    for block in model.predictor.transformer.layers:  # action conditioning starts at zero: switch it on
+        torch.nn.init.normal_(block.adaLN_modulation[-1].weight, std=0.5)
+    data = collect(episodes=3, seed=0)
+    still = {**data, "action": np.zeros_like(data["action"])}
+    unit = (torch.zeros(2), torch.ones(2))
+    # a huge std sends every normalised action to zero, which is what a dataset of zero actions gives
+    flattened = one_step_error(model, renderer, data, cfg, (torch.zeros(2), torch.full((2,), 1e9)), n=16)
+    assert flattened == pytest.approx(one_step_error(model, renderer, still, cfg, unit, n=16), rel=1e-4)
+    assert flattened != pytest.approx(one_step_error(model, renderer, data, cfg, unit, n=16), rel=1e-4)

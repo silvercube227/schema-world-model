@@ -3,7 +3,8 @@ import torch
 from stable_worldmodel.envs.two_room import TwoRoomEnv
 
 from lewm.common import load_config
-from lewm.tworoom import Renderer, Windows, collect, preprocess
+from lewm import tworoom
+from lewm.tworoom import Renderer, Windows, action_stats, collect, preprocess
 
 CFG = load_config("configs/paper.yaml")
 
@@ -64,3 +65,20 @@ def test_windows_match_upstream_clip_indexing():
     assert torch.equal(pixels[0], expect)
     raw = (torch.from_numpy(data["action"][:20]) - w.action_mean) / w.action_std
     assert torch.allclose(action[0], raw.reshape(4, 10))
+
+
+def test_windows_normalise_actions_with_the_statistics_they_are_given():
+    data = collect(episodes=3, seed=0)
+    raw = torch.nan_to_num(torch.from_numpy(data["action"]), 0.0)
+    given = Windows(data, CFG, "cpu", stats=(torch.zeros(2), torch.ones(2)))
+    assert torch.equal(given.action, raw)  # mean 0 and std 1 leave the raw actions
+    assert not torch.equal(Windows(data, CFG, "cpu").action, raw)  # default: the dataset's own
+
+
+def test_a_checkpoints_own_action_statistics_win_over_the_datasets():
+    data = collect(episodes=3, seed=0)
+    ckpt = {"action_mean": torch.tensor([0.5, -0.5]), "action_std": torch.tensor([2.0, 3.0])}
+    mean, std = tworoom.stored_action_stats(ckpt, data)
+    assert torch.equal(mean, ckpt["action_mean"]) and torch.equal(std, ckpt["action_std"])
+    mean, std = tworoom.stored_action_stats({}, data)  # the authors' weights carry none
+    assert torch.equal(mean, action_stats(data)[0]) and torch.equal(std, action_stats(data)[1])

@@ -166,7 +166,7 @@ def main():
             for k, v in validate(model, sigreg, windows, cfg).items():
                 writer.add_scalar(f"val_bn_refreshed/{k}", v, step)
             if (epoch + 1) % t["eval_every_epochs"] == 0 or last:
-                result = evaluate(model, data, cfg, device, episodes=50)
+                result = evaluate(model, data, cfg, device, 50, (windows.action_mean, windows.action_std))
                 writer.add_scalar("eval_bn_refreshed/success_rate", result["success_rate"], step)
                 writer.add_scalar("eval_bn_refreshed/success_rate_by_epoch", result["success_rate"], epoch + 1)
                 print(
@@ -177,6 +177,9 @@ def main():
 
         ckpt = {
             "model": model.state_dict(),
+            # what lewm.plan and lewm.probe need besides the weights; statistics of every row of the dataset
+            "action_mean": windows.action_mean,
+            "action_std": windows.action_std,
             "opt": opt.state_dict(),
             "sched": sched.state_dict(),
             "shuffle": shuffle.get_state(),
@@ -185,7 +188,8 @@ def main():
         }
         torch.save(ckpt, f"{ckpt_dir}/last.pt")
         if (epoch + 1) % t["save_every_epochs"] == 0 or last:
-            torch.save({"model": ckpt["model"]}, f"{ckpt_dir}/epoch_{epoch + 1}.pt")
+            keep = ("model", "action_mean", "action_std")
+            torch.save({k: ckpt[k] for k in keep}, f"{ckpt_dir}/epoch_{epoch + 1}.pt")
         tick = time.time()  # do not count validation / planning in the throughput figure
     writer.close()
 
