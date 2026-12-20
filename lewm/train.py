@@ -6,11 +6,14 @@ per-step linear-warmup + cosine schedule. Logs to TensorBoard under runs/<name>.
 """
 
 import argparse
+import contextlib
+import copy
 import math
 import os
 import time
 
 import torch
+from torch import nn
 from torch.utils.tensorboard import SummaryWriter
 
 from lewm.common import load_config, pick_device, seed_everything
@@ -38,6 +41,37 @@ def validate(model, sigreg, windows, cfg) -> dict:
             sums[k] += out[k].item()
         n += 1
     return {k: v / max(n, 1) for k, v in sums.items()}
+
+
+@contextlib.contextmanager
+def refreshed_bn(model, sigreg, windows, cfg, batches: int = 32):
+    """Inside the block, BatchNorm running statistics are re-estimated at the current weights.
+
+    The stored statistics trail the weights while the learning rate is high, so eval-mode
+    numbers from mid-training read too pessimistic (README, "BatchNorm statistics"). Here
+    they are replaced by a plain average over `batches` training batches. The stored ones
+    return on exit, so training and the saved checkpoints stay as released.
+    """
+    bns = [m for m in model.modules() if isinstance(m, nn.BatchNorm1d)]
+    stored = [(copy.deepcopy(bn.state_dict()), bn.momentum) for bn in bns]
+    was_training = model.training
+    model.eval()
+    for bn in bns:
+        bn.reset_running_stats()
+        bn.momentum = None  # a plain average, not an exponential one
+        bn.train()
+    B = cfg["train"]["batch_size"]
+    with torch.no_grad():
+        for i in range(batches):
+            lewm_loss(model, sigreg, *windows.batch(windows.train[i * B : (i + 1) * B]), cfg)
+    model.eval()
+    try:
+        yield
+    finally:
+        for bn, (state, momentum) in zip(bns, stored):
+            bn.load_state_dict(state)
+            bn.momentum = momentum
+        model.train(was_training)
 
 
 def main():
@@ -125,14 +159,21 @@ def main():
                     flush=True,
                 )
 
-        for k, v in validate(model, sigreg, windows, cfg).items():
-            writer.add_scalar(f"val/{k}", v, step)
         last = epoch + 1 == t["epochs"]
-        if (epoch + 1) % t["eval_every_epochs"] == 0 or last:
-            result = evaluate(model, data, cfg, device, episodes=50)
-            writer.add_scalar("eval/success_rate", result["success_rate"], step)
-            writer.add_scalar("eval/success_rate_by_epoch", result["success_rate"], epoch + 1)
-            print(f"epoch {epoch + 1} planning success {result['success_rate']:.0f}% (50 episodes)", flush=True)
+        # Logs during training use refreshed BatchNorm statistics and are named for it. The saved
+        # checkpoints keep the stored statistics: evaluate the final one with lewm.plan, as released.
+        with refreshed_bn(model, sigreg, windows, cfg):
+            for k, v in validate(model, sigreg, windows, cfg).items():
+                writer.add_scalar(f"val_bn_refreshed/{k}", v, step)
+            if (epoch + 1) % t["eval_every_epochs"] == 0 or last:
+                result = evaluate(model, data, cfg, device, episodes=50)
+                writer.add_scalar("eval_bn_refreshed/success_rate", result["success_rate"], step)
+                writer.add_scalar("eval_bn_refreshed/success_rate_by_epoch", result["success_rate"], epoch + 1)
+                print(
+                    f"epoch {epoch + 1} planning success {result['success_rate']:.0f}% "
+                    "(50 episodes, BatchNorm statistics refreshed)",
+                    flush=True,
+                )
 
         ckpt = {
             "model": model.state_dict(),

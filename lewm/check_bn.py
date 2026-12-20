@@ -15,8 +15,8 @@ import torch
 from torch import nn
 
 from lewm.common import load_config, pick_device, seed_everything
-from lewm.model import build_model, build_sigreg, lewm_loss, load_weights
-from lewm.train import validate
+from lewm.model import build_model, build_sigreg, load_weights
+from lewm.train import refreshed_bn, validate
 from lewm.tworoom import Windows, load_data
 
 
@@ -36,22 +36,14 @@ def main():
     load_weights(model, args.weights)
     model.to(device)
     sigreg = build_sigreg(cfg).to(device)
-    B = cfg["train"]["batch_size"]
     bns = {name: m for name, m in model.named_modules() if isinstance(m, nn.BatchNorm1d)}
 
     results = {"stored running statistics": validate(model, sigreg, windows, cfg)}
     stored_mean = {name: bn.running_mean.clone() for name, bn in bns.items()}
 
-    # Re-estimate at these weights: a plain average over training batches (momentum=None).
-    # validate() left the model in eval mode; only the BatchNorm layers go back to train mode.
-    for bn in bns.values():
-        bn.reset_running_stats()
-        bn.momentum = None
-        bn.train()
-    for i in range(args.batches):
-        lewm_loss(model, sigreg, *windows.batch(windows.train[i * B : (i + 1) * B]), cfg)
-    results["re-estimated statistics"] = validate(model, sigreg, windows, cfg)
-    lag = {name: (stored_mean[name] - bn.running_mean).abs() / bn.running_var.sqrt() for name, bn in bns.items()}
+    with refreshed_bn(model, sigreg, windows, cfg, args.batches):
+        results["re-estimated statistics"] = validate(model, sigreg, windows, cfg)
+        lag = {name: (stored_mean[name] - bn.running_mean).abs() / bn.running_var.sqrt() for name, bn in bns.items()}
 
     for bn in bns.values():  # with no running statistics, eval mode normalises by the batch
         bn.running_mean = bn.running_var = None

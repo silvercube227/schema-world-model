@@ -16,8 +16,8 @@ def read_scalars(run_dir: str) -> dict:
 
 
 PANELS = [
-    ("prediction loss", ["train/pred_loss", "val/pred_loss"], True),
-    ("SIGReg loss", ["train/sigreg_loss", "val/sigreg_loss"], True),
+    ("prediction loss", ["train/pred_loss", "val_bn_refreshed/pred_loss"], True),
+    ("SIGReg loss", ["train/sigreg_loss", "val_bn_refreshed/sigreg_loss"], True),
     ("embedding std per dimension (0 = collapsed)", ["train/emb_std"], False),
     ("learning rate", ["train/lr"], False),
 ]
