@@ -14,9 +14,9 @@ so they cannot collapse. Planning is CEM in latent space toward the embedding of
 |---|---|
 | Authors' checkpoint through our environment, planner and probes | done; 500-episode planning and both probes are within 10% of the paper |
 | Training step at 224 px, check 1: authors' weights through our batches and loss | done; passes |
-| Training step at 224 px, check 2: continue training the authors' checkpoint with our loop | done; planning and probe hold, but the loss keeps falling (open question below) |
+| Training step at 224 px, check 2: continue training the authors' checkpoint with our loop | done; planning, the probe and the embedding statistics hold. The prediction loss falls: two thirds of that is the small training set's action normalisation, the remaining 17 to 31% on held-out episodes is not explained |
 | Smoke test of training from scratch (112 px, 2 epochs) | done; the loop runs and does not collapse. Too short to show planning |
-| Training from scratch to the paper's number | **not done.** Needs a CUDA GPU (`configs/paper.yaml`). The CUDA and bf16 path has never been executed |
+| Training from scratch to the paper's number | **not done.** The first GPU run is prepared (`configs/paper_10ep.yaml`, commands below) and not started. The CUDA and bf16 path has never been executed |
 
 No model trained from scratch by this repo has been compared with the paper. Everything below that
 matches the paper uses the authors' weights.
@@ -26,7 +26,7 @@ matches the paper uses the authors' weights.
 All rows use the authors' released TwoRoom checkpoint (`quentinll/lewm-tworooms`), evaluated by the
 code in this repo on data generated in this repo.
 
-| Measure | Paper | This repo (`paper.yaml`) | With the target constraint (`paper_otherroom.yaml`) |
+| Measure | Paper | Released environment's data (`paper_released_env.yaml`) | Data with the target constraint (`paper.yaml`) |
 |---|---|---|---|
 | Planning success, 500 episodes, 30 CEM iterations | not reported | 84.8% | 83.8% |
 | Planning success, 500 episodes, 10 CEM iterations | not reported | 85.6% | 83.8% |
@@ -46,7 +46,7 @@ code in this repo on data generated in this repo.
   9% of episodes start within the 16 px success radius. Run `lewm.plan` without `--weights` for it.
 - The two data columns are explained in the next section.
 
-## Which data: the released environment, not the paper's episode length
+## Which data: two candidates, and which is used for what
 
 The paper says TwoRoom episodes average 92 steps. The released environment produces 62-step
 episodes, because its "target in the other room, at least 25 steps away" constraint is commented
@@ -68,9 +68,17 @@ on the constrained data implies a training mean of about −0.05, the released e
 In the environment's git history the constraint is active in the versions of 2026-02-01 and
 2026-02-02 and commented out from 2026-02-13 on; the authors' dataset was uploaded on 2026-03-26.
 
-`configs/paper.yaml` therefore follows the released environment (`data.target_other_room: false`).
-`configs/paper_otherroom.yaml` keeps the constrained variant. This is inferred from the checkpoint:
-the authors' dataset itself (a 3.4 GB download) was not inspected.
+What each config uses (decided 2026-12-20):
+
+- **Training from scratch** (`paper.yaml`, `paper_10ep.yaml`, `smoke.yaml`) uses the constrained
+  data (`data.target_other_room: true`), the episode length the paper describes. This departs from
+  the released environment, and from the data the authors' checkpoint appears to have been trained
+  on. It is to be revisited only if the from-scratch result misses the paper's number.
+- **Checks against the authors' checkpoint** (`paper_released_env.yaml`, `continue_official.yaml`)
+  use the released environment's data, which that checkpoint fits.
+
+The evidence in the table is inferred from the checkpoint: the authors' dataset itself (a 3.4 GB
+download) was not inspected.
 
 ## Checks of the training step at 224 px
 
@@ -78,7 +86,7 @@ Training from scratch at the paper's settings does not fit on the Mac, so the tr
 checked against the authors' weights instead.
 
 **Check 1: the authors' weights through our batches and our loss, no training**
-(`python -m lewm.check_loss`, 1,024 clips, eval mode).
+(`python -m lewm.check_loss --config configs/paper_released_env.yaml`, 1,024 clips, eval mode).
 
 | Input to the loss | Prediction loss |
 |---|---|
@@ -96,7 +104,8 @@ Every change to the input makes the loss worse, so clip indexing, the alignment 
 frames, and the action normalisation are what the authors' model was trained with.
 
 **Check 2: continue training the authors' checkpoint with our loop**
-(`configs/continue_official.yaml`, batch 64, peak learning rate 5e-5).
+(`configs/continue_official.yaml`, batch 64, peak learning rate 5e-5; the constrained-data column is
+the same config with `data.target_other_room: true`).
 
 | | Released-environment data, 194 steps | Constrained data, 310 steps |
 |---|---|---|
@@ -108,18 +117,73 @@ frames, and the action normalisation are what the authors' model was trained wit
 | Linear probe, Pearson r | 0.996 → 0.997 | 0.996 → 0.997 |
 | Eval-mode prediction loss on clips from the 10,000-episode set | 0.065 → 0.014 | 0.085 → 0.011 |
 
-What held: the embedding distribution stays at the Gaussian level, and planning on 500 episodes and
-the position probe are unchanged within noise. The 50-episode planning figure moved by four
-episodes on one dataset and one on the other, which is inside its ±10 point noise.
+The released-environment run again, measured on 300 episodes it never saw (2,048 clips in batches
+of 64; one-off scripts, not in the repo). Step 0 is the authors' weights, the end is the weights
+after the 194 steps.
 
-What did not match my expectation: the prediction loss kept falling, nearly twofold in 194 steps,
-and the improvement carries over to episodes the run never saw. So the released checkpoint is not
-at a minimum of this objective on this data. Part of the larger drop on the constrained data is the
-data mismatch described above. The rest is **unexplained**. Ruled out by one-off tests: the action
-normalisation and alignment (check 1), bf16 against full precision (same loss at the authors'
-weights), and JPEG compression of the training frames (makes the fit worse). One reading that fits
-is that the checkpoint was not trained to convergence; I have no direct evidence for that. Only a
-from-scratch run, or the authors' training logs, can settle it.
+| On held-out episodes | Step 0 | End |
+|---|---|---|
+| Embedding standard deviation, batch statistics (as the training log computes it) | 0.9835 | 0.9834 |
+| Embedding standard deviation, eval mode with re-estimated statistics | 0.9865 | 0.9878 |
+| Smallest standard deviation of any embedding dimension | 0.83 | 0.82 |
+| SIGReg loss, batch statistics | 1.021 | 1.017 |
+| SIGReg loss, eval mode with re-estimated statistics | 1.257 | 1.259 |
+| "Predict no change" loss | 1.38 | 1.36 |
+| Prediction loss, train mode as the loop computes it (batch statistics, dropout) | 0.031 | 0.019 |
+| Prediction loss, batch statistics, no dropout | 0.025 | 0.014 |
+| Prediction loss, eval mode, BatchNorm statistics re-estimated on our data | 0.020 | 0.008 |
+| Prediction loss, eval mode, statistics stored in the checkpoint | 0.073 | 0.008 |
+
+What held: the embedding distribution. Its spread, its narrowest dimension, the SIGReg term and the
+distance between consecutive frames are unchanged on held-out episodes, under every BatchNorm
+treatment. So the falling loss is not a collapse, and not the prediction term outweighing the
+regulariser. Planning on 500 episodes and the position probe are unchanged within noise. The
+50-episode planning figure moved by four episodes on one dataset and one on the other, which is
+inside its ±10 point noise.
+
+Why the prediction loss fell: about two thirds is action normalisation, one third is real. Actions
+are z-scored with the statistics of the training set, as released. Check 2 trains on 300 episodes,
+whose mean vertical action differs from the 10,000-episode set's by 0.018 standard deviations
+(−0.068 against −0.052). The prediction loss is very sensitive to that offset, and the continuation
+re-fits it. Repeating the 194 steps with the 10,000-episode statistics throughout:
+
+| Held-out prediction loss, eval mode with re-estimated statistics | Authors' weights | After 194 steps |
+|---|---|---|
+| Check 2 as run: actions normalised with the 300-episode statistics | 0.020 | 0.008 |
+| Repeat: actions normalised with the 10,000-episode statistics | 0.011 | 0.008 |
+| Check 2's final weights, scored with the 10,000-episode statistics | | 0.014 |
+
+In train mode the first two rows read 0.031 → 0.019 and 0.023 → 0.019, and the repeat's logged
+training loss starts at 0.026 where check 2 started at 0.035. So with the normalisation the
+checkpoint was trained with, 194 steps improve the held-out loss by 17% in train mode and 31% in
+eval mode, not 1.6 to 2.6 times. That remainder is **not explained**. Ruled out by one-off tests:
+bf16 against full precision (same loss at the authors' weights) and JPEG compression of the
+training frames (makes the fit worse). Candidates: a small difference between the authors' data and
+ours, which the checkpoint's stored BatchNorm statistics also suggest (next section), or a
+checkpoint not trained to convergence. An earlier version of this README listed action
+normalisation as ruled out. That was wrong: check 1 tested the 10,000-episode statistics, not the
+300-episode ones that check 2 trains with.
+
+For later work: score a checkpoint with the action statistics of the data it was trained on. A
+different sample of the same distribution is enough to move the loss (0.018 standard deviations
+of the mean: 1.8 times in eval mode).
+
+**Why check 1 reports 0.065 and check 2 starts at 0.031 for the same weights: BatchNorm mode.**
+Check 1 runs in eval mode, which normalises with the running statistics stored in the checkpoint.
+The training loop normalises with the statistics of each batch. One factor at a time, at the
+authors' weights:
+
+| Condition | Prediction loss |
+|---|---|
+| Check 1 as run: eval mode, stored statistics, 1,024 clips of the 10,000-episode set | 0.065 |
+| The same on check 2's training clips (the 300-episode set) | 0.073 |
+| BatchNorm switched to batch statistics, batches of 64 (batches of 128: 0.022) | 0.025 |
+| Dropout switched on: train mode, what the loop logs | 0.031 |
+| The loop's first ten logged steps | 0.031 |
+
+Replaying the loop's set-up reproduces its first logged value exactly (0.0331 at step 1). The
+300-episode set's action statistics add 0.008 and the batch size moves it by 0.003; the stored
+statistics cost a factor of 3 on our data.
 
 ## BatchNorm statistics in mid-training checkpoints
 
@@ -130,92 +194,149 @@ prediction loss three ways:
 
 | Checkpoint | Eval mode, stored statistics | Eval mode, statistics re-estimated at the same weights | Batch statistics | Stored mean off by (median, in standard deviations) |
 |---|---|---|---|---|
-| Smoke run, epoch 1 of 2 (mid-schedule) | 58.95 | 0.58 | 0.58 | 7.1 |
-| Smoke run, epoch 2 of 2 (learning rate at zero) | 0.59 | 0.58 | 0.58 | 0.16 |
+| Smoke run, epoch 1 of 2 (mid-schedule) | 24.76 | 0.56 | 0.56 | 4.4 |
+| Smoke run, epoch 2 of 2 (learning rate at zero) | 0.52 | 0.52 | 0.52 | 0.07 |
 | Authors' checkpoint | 0.074 | 0.020 | 0.025 | 0.20 |
 
-- Early in training, eval-mode numbers are meaningless: 100 times the true loss at the smoke run's
+- Early in training, eval-mode numbers are meaningless: 44 times the true loss at the smoke run's
   midpoint. They recover as the learning rate decays.
-- The authors' checkpoint row uses `configs/continue_official.yaml`, so batches of 64; smaller
-  batches give noisier batch statistics, hence 0.025 here against 0.017 with batches of 128 above.
-- The authors' checkpoint carries a small residue of the same effect. Refreshing its statistics,
-  with no training, lowers its eval-mode loss 3.7 times. A residue of that size is also left at the
-  end of our short smoke schedule, so it does not say when the checkpoint was saved. Planning is
-  not sensitive to it: after check 2, which also refreshes the statistics, success on 500 episodes
-  was unchanged.
-- For the GPU run: `eval/success_rate` is computed in eval mode with the stored statistics, as the
-  released evaluation does, so expect it to read low while the learning rate is high. This repo
-  does not re-estimate the statistics before evaluating, because that would depart from the
-  released evaluation.
+- The authors' checkpoint row uses `configs/continue_official.yaml`, so the 300-episode set's
+  action statistics and batches of 64. The action statistics are why its batch-statistics loss is
+  0.025 here against 0.017 in the data table above (check 2); the batch size matters little.
+- The authors' checkpoint's stored statistics do not fit our data: refreshing them, with no
+  training, lowers its eval-mode loss 3.7 times (about 5.7 times with the 10,000-episode action
+  statistics, 0.065 to 0.011). Either the checkpoint was saved while its weights
+  were still moving, or its statistics come from data that differs from ours; at the end of our
+  smoke schedule the same residue is 0.07 standard deviations and 1% of the loss. I cannot tell
+  which. Planning is not sensitive to it: after check 2, which also refreshes the statistics,
+  success on 500 episodes was unchanged.
+- Logs written during training therefore use re-estimated statistics. Before each validation and
+  planning evaluation, `lewm.train` re-estimates the running statistics from 32 training batches,
+  logs under `val_bn_refreshed/` and `eval_bn_refreshed/`, and then puts the stored statistics
+  back. Checkpoints are saved with the stored statistics, untouched. The released evaluation does
+  not do this, so these numbers are for watching a run, not for comparison with the paper.
+- The final checkpoint is evaluated exactly as released, with its stored statistics
+  (`python -m lewm.plan`). That is the only number compared with the paper's 87%.
 
 ## How to run
 
 ```bash
 uv sync                      # Python 3.12, PyTorch; picks cuda > mps > cpu at run time
-uv run pytest                # 17 tests, a few seconds
+uv run pytest                # 19 tests, about 10 seconds
 
 # Authors' checkpoint (72 MB) and the results table
 uv run huggingface-cli download quentinll/lewm-tworooms weights.pt config.json \
     --local-dir checkpoints/official_tworoom
 W=checkpoints/official_tworoom/weights.pt
-uv run python -m lewm.plan  --config configs/paper.yaml --weights $W --episodes 50 500   # --cem-steps 10 for the paper's setting
-uv run python -m lewm.probe position --config configs/paper.yaml --weights $W --out runs/official/probes
-uv run python -m lewm.probe small    --config configs/paper.yaml --weights $W --out runs/official/probes
-uv run python -m lewm.probe colour   --config configs/paper.yaml --weights $W --out runs/official/probes
+C=configs/paper_released_env.yaml       # configs/paper.yaml for the constrained-data column
+uv run python -m lewm.plan  --config $C --weights $W --episodes 50 500   # --cem-steps 10 for the paper's setting
+uv run python -m lewm.probe position --config $C --weights $W --out runs/official/probes
+uv run python -m lewm.probe small    --config $C --weights $W --out runs/official/probes
+uv run python -m lewm.probe colour   --config $C --weights $W --out runs/official/probes
 
 # Checks of the training step
-uv run python -m lewm.check_loss --config configs/paper.yaml --weights $W
+uv run python -m lewm.check_loss --config $C --weights $W
 uv run python -m lewm.train --config configs/continue_official.yaml --init $W            # about 7 min on an M4 Pro
-uv run python -m lewm.plan  --config configs/paper.yaml --episodes 500 --cem-steps 10 \
+uv run python -m lewm.plan  --config $C --episodes 500 --cem-steps 10 \
     --weights checkpoints/continue_official/epoch_1.pt
 
 # Training from scratch
-uv run python -m lewm.train --config configs/smoke.yaml                                  # under 10 min on an M4 Pro
+uv run python -m lewm.train --config configs/smoke.yaml                                  # about 7 min on an M4 Pro
 uv run python -m lewm.check_bn --config configs/smoke.yaml --weights checkpoints/smoke/epoch_1.pt
 uv run tensorboard --logdir runs
 uv run python -m lewm.plot_run runs/smoke                                                # the same curves as a PNG
 ```
 
-The TwoRoom dataset is generated on first use (10,000 episodes in about 40 s, 10 MB) and cached in
-`data/`. `data/`, `checkpoints/` and `runs/` are git-ignored. The Python environment takes 1.5 GB,
-and each training run leaves about 280 MB in `checkpoints/` (weights, plus a `last.pt` for `--resume`).
-Use `--config configs/paper_otherroom.yaml` for the constrained-data column.
+The TwoRoom dataset is generated on first use (10,000 episodes in 40 to 90 s, 10 to 15 MB) and
+cached in `data/`. `data/`, `checkpoints/` and `runs/` are git-ignored. The Python environment takes
+1.5 GB, and each training run leaves about 280 MB in `checkpoints/` (weights, plus a `last.pt` for
+`--resume`).
 
 ### Smoke test
 
-`configs/smoke.yaml`: 112 px, 300 episodes, 2 epochs (194 steps), under 10 minutes on an M4 Pro.
-Curves: `docs/figures/smoke_curves.png`.
+`configs/smoke.yaml`: 112 px, 300 episodes with the target constraint, 2 epochs (310 steps), about
+7 minutes on an M4 Pro. Curves: `docs/figures/smoke_curves.png`.
 
 | Step | Prediction loss | SIGReg loss | Embedding standard deviation (target 1) |
 |---|---|---|---|
-| 10 | 0.40 | 17.1 | 0.56 |
-| 50 | 0.62 | 8.6 | 0.76 |
-| 100 | 0.56 | 6.9 | 0.81 |
-| 150 | 0.58 | 6.4 | 0.83 |
-| 190 | 0.55 | 6.6 | 0.84 |
+| 10 | 0.38 | 18.5 | 0.54 |
+| 50 | 0.61 | 9.0 | 0.76 |
+| 100 | 0.59 | 6.2 | 0.83 |
+| 200 | 0.57 | 5.9 | 0.85 |
+| 310 | 0.52 | 5.5 | 0.86 |
 
-- No collapse: the embedding spread rises toward 1 and SIGReg falls 2.6 times.
-- The prediction loss rises while the embeddings spread out and has barely started to fall; 194
-  steps is 0.06% of the released schedule.
-- Planning success is 36% on 50 episodes, against 28% for random actions on the same 50. That is
-  not evidence of planning.
-- Validation loss in eval mode is 58.95 at the end of epoch 1 and 0.59 at the end of epoch 2. See
-  the BatchNorm section above.
+- No collapse: the embedding spread rises toward 1 and SIGReg falls 3.4 times.
+- The prediction loss rises while the embeddings spread out and then falls slowly; 310 steps is
+  0.06% of the released schedule.
+- Validation prediction loss with refreshed BatchNorm statistics is 0.56 after epoch 1 and 0.52
+  after epoch 2. The saved epoch-1 checkpoint, with its stored statistics, scores 24.8, and
+  `lewm.check_bn` on it returns the same 0.56 once the statistics are re-estimated.
+- Planning success on 50 episodes: 24% in the loop (refreshed statistics), 30% for the final
+  checkpoint evaluated as released, 12% for random actions on the same 50. That is not a planning
+  result.
 
-### Faithful run on a rented GPU
+### First GPU run: 10 epochs on RunPod (prepared, not started)
+
+`configs/paper_10ep.yaml` is `paper.yaml` (224 px, batch 128, bf16, 10,000 episodes with the target
+constraint) on the 10-epoch schedule the paper text describes: 51,750 steps. Planning success on 50
+episodes is logged after every epoch with refreshed BatchNorm statistics, and `epoch_5.pt` and
+`epoch_10.pt` are saved. `paper.yaml` itself keeps the released 100-epoch schedule (517,500 steps),
+with planning logged and a checkpoint saved every 10 epochs.
+
+Pod: one L40S (48 GB), a PyTorch template, 30 GB container disk, SSH over exposed TCP.
 
 ```bash
+# On the Mac: send the tracked files. Data is regenerated on the pod (about 90 s).
+git archive --format=tar.gz -o /tmp/schema-world-model.tar.gz tworoom-baseline
+scp -P <port> /tmp/schema-world-model.tar.gz root@<pod-ip>:/workspace/
+
+# On the pod: set up, then check the GPU path, which has never been executed (about 15 min)
+cd /workspace && mkdir schema-world-model && tar -xzf schema-world-model.tar.gz -C schema-world-model
+cd schema-world-model
+curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env
 uv sync
-uv run python -m lewm.train --config configs/paper.yaml          # add --resume to continue a stopped run
+nvidia-smi --query-gpu=name,driver_version --format=csv
+uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available())"   # must print True
+uv run pytest
+uv run python -m lewm.train --config configs/smoke.yaml        # its first line must say device=cuda
+
+# The run. Each log line prints frames/s: training hours = 7,360 / frames per second
+nohup uv run python -m lewm.train --config configs/paper_10ep.yaml > train_10ep.log 2>&1 &
+tail -f train_10ep.log                                         # add --resume to continue a stopped run
+
+# The final checkpoint, exactly as released: stored BatchNorm statistics, 30 CEM iterations
+W=checkpoints/paper_10ep/epoch_10.pt
+uv run python -m lewm.plan --config configs/paper_10ep.yaml --weights $W --episodes 500 \
+    --out runs/paper_10ep/plan_500.json
+uv run python -m lewm.check_bn --config configs/paper_10ep.yaml --weights $W
+uv run python -m lewm.probe position --config configs/paper_10ep.yaml --weights $W --out runs/paper_10ep/probes
+
+# On the Mac: fetch the results, then terminate the pod (a stopped pod still bills for its disk)
+scp -P <port> -r root@<pod-ip>:/workspace/schema-world-model/runs/paper_10ep runs/
+scp -P <port> root@<pod-ip>:/workspace/schema-world-model/train_10ep.log runs/paper_10ep/
+mkdir -p checkpoints/paper_10ep
+scp -P <port> root@<pod-ip>:/workspace/schema-world-model/checkpoints/paper_10ep/epoch_10.pt checkpoints/paper_10ep/
 ```
 
-`paper.yaml` follows the released code: 224 px, batch 128, 10,000 episodes, 100 epochs (318,400
-steps on the released environment's data). Planning success on 50 episodes is logged every 10
-epochs as `eval/success_rate`, and a checkpoint is saved every 10 epochs. Set `train.epochs: 10` for
-the schedule the paper text describes. This config has not been run. The paper says a few hours for
-10 epochs on one unnamed GPU, and on the Mac the same batch needs about 30 GB at full precision, so
-expect to need a card with 24 GB or more and bf16. Run `lewm.check_bn` on a mid-training checkpoint
-before trusting its planning number.
+The lockfile installs PyTorch 2.15 with CUDA 13 libraries on Linux, which need a recent NVIDIA
+driver on the host. If `torch.cuda.is_available()` prints `False`, stop there and take another
+pod: the code would otherwise fall back to the CPU.
+
+Expected cost. The training speed is an estimate from published ViT-Tiny training speeds
+(1,500 to 3,500 frames per second on this class of card), not a measurement.
+
+| Stage | Time |
+|---|---|
+| Setup, tests, smoke run | 0.25 h |
+| Training, 51,750 steps of 512 frames | 2.1 to 4.9 h |
+| Validation and planning logs after each epoch | 0.4 to 0.8 h |
+| Final evaluation on 500 episodes, `check_bn`, position probe | 0.3 to 0.5 h |
+| Total | about 3 to 6.5 h |
+
+At the L40S rates third-party trackers listed in December 2026, $1.09 per hour on Secure Cloud and
+$0.79 on Community Cloud, that is $3.30 to $7.10 or $2.40 to $5.10. Check the current rate on
+RunPod's pricing page. If the log shows fewer than 1,000 frames per second, training alone would
+pass 7 hours: stop and look at why.
 
 ## What the two probes show (authors' checkpoint)
 
@@ -277,12 +398,13 @@ error summed over latent dimensions.
 ## Deviations from the paper
 
 Where the paper text and the released code (`lucas-maes/le-wm` at `8edfeb3`,
-`stable-worldmodel` 0.1.1) disagree, this repo follows the released code.
+`stable-worldmodel` 0.1.1) disagree, this repo follows the released code, with one exception: the
+training data (first row).
 
 | Item | Paper | Here | Source of our choice |
 |---|---|---|---|
-| Episodes | 92 steps on average | 62 steps on average | released environment; see "Which data" |
-| Epochs | 10 | 100 in `paper.yaml` | released config default; the paper's own TwoRoom figure file is named `epoch_80` |
+| Episodes | 92 steps on average | 91.6 steps for training from scratch; 62 for the checks against the authors' checkpoint | the paper for training, by decision; the released environment gives 62 and the authors' checkpoint fits that; see "Which data" |
+| Epochs | 10 | 100 in `paper.yaml`, 10 in `paper_10ep.yaml` | released config default; the paper's own TwoRoom figure file is named `epoch_80` |
 | SIGReg weight | 0.1 | 0.09 | released config |
 | SIGReg integration | nodes on [0.2, 4] | 17 nodes on [0, 3] | released code |
 | TwoRoom history length | 1 | 3 | released config and released TwoRoom checkpoint |
@@ -295,6 +417,8 @@ Our own departures from the released pipeline:
 | Item | Released pipeline | Here | Why |
 |---|---|---|---|
 | Training framework | Lightning + stable-pretraining | plain PyTorch loop, same step | fewer dependencies; one file to read |
+| Target constraint in the environment | commented out | switched on for the training data | gives the paper's episode length; see "Which data" |
+| Evaluation during training | eval mode with the stored BatchNorm statistics | statistics re-estimated first, logged as `*_bn_refreshed`; the final checkpoint is evaluated as released | the stored statistics lag the weights mid-training; see "BatchNorm statistics" |
 | Precision | bf16 | bf16 on CUDA, full precision on MPS and CPU | bf16 was not tried on MPS |
 | Dataset | authors' download (3.4 GB compressed) | regenerated with the official environment and scripted policy, our own collection loop and seeds | no large download |
 | Frames | stored as pixels | positions stored, frames drawn on demand | 10 MB instead of about 95 GB raw; pixel-identical on CPU, at most 1 grey level on 0.04% of pixels on MPS |
@@ -309,13 +433,15 @@ The released collection script passes `action_repeat_prob=0.05` to the scripted 
 released policy never uses it, so actions are never repeated here either.
 
 `configs/smoke.yaml` additionally uses 112 px images (area-averaged from 224), 300 episodes and 2
-epochs. `configs/continue_official.yaml` uses 300 episodes, 1 epoch and batch 64.
+epochs. `configs/continue_official.yaml` uses 300 episodes of the released environment's data, 1
+epoch and batch 64.
 
 ## Layout
 
 ```
-configs/paper.yaml              faithful config (released-code values)
-configs/paper_otherroom.yaml    the same on data with the target constraint
+configs/paper.yaml              faithful config: released-code values, data with the target constraint
+configs/paper_10ep.yaml         the same on the paper text's 10-epoch schedule; the first GPU run
+configs/paper_released_env.yaml the same on the released environment's data; for the authors' checkpoint
 configs/continue_official.yaml  check 2: continue the authors' checkpoint
 configs/smoke.yaml              few-minute loop check
 lewm/upstream/                  jepa.py and module.py, copied unchanged from the official repo (MIT)
@@ -327,5 +453,5 @@ lewm/probe.py                   position, small-object and colour probes
 lewm/check_loss.py              check 1: a checkpoint through our batches and loss
 lewm/check_bn.py                eval-mode loss against BatchNorm running statistics
 lewm/plot_run.py                TensorBoard scalars to a PNG
-tests/                          17 tests
+tests/                          19 tests
 ```
