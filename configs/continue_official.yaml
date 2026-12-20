@@ -6,6 +6,7 @@ name: continue_official
 
 data:
   episodes: 300          # about 190 steps at batch 64
+  target_other_room: false  # the data the authors' checkpoint fits (README, "Which data")
 
 train:
   epochs: 1

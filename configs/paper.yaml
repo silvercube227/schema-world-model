@@ -1,6 +1,6 @@
 # Faithful TwoRoom config for a CUDA GPU (RunPod / Colab).
 # Values follow the released code (lucas-maes/le-wm @ 8edfeb3) wherever it differs
-# from the paper text; every such difference is listed in the README.
+# from the paper text, except data.target_other_room; every difference is listed in the README.
 
 name: paper
 seed: 3072
@@ -34,7 +34,7 @@ data:
   episodes: 10000        # paper
   max_episode_steps: 100
   action_noise: 2.0      # stable-worldmodel collect_tworooms.py
-  target_other_room: false  # released env; true gives the paper's 92-step episodes (README)
+  target_other_room: true   # the paper's 92-step episodes; the released env has this off (README)
   train_split: 0.9
 
 train:

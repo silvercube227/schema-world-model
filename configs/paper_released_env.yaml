@@ -1,0 +1,9 @@
+# paper.yaml on data collected as the released environment does: its target
+# constraint is commented out there, so episodes average 62 steps, not the paper's 92.
+# The authors' checkpoint fits this data (README, "Which data"), so the checks
+# against that checkpoint use it. Training from scratch uses paper.yaml.
+base: paper.yaml
+name: paper_released_env
+
+data:
+  target_other_room: false
