@@ -6,4 +6,4 @@ name: paper_10ep
 train:
   epochs: 10
   eval_every_epochs: 1   # planning success (50 episodes, BatchNorm statistics refreshed) after every epoch
-  save_every_epochs: 5   # epoch_5.pt for lewm.check_bn mid-schedule, epoch_10.pt is the final checkpoint
+  save_every_epochs: 1   # epoch_10.pt is the final checkpoint
