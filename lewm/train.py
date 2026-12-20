@@ -79,12 +79,22 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--resume", action="store_true", help="continue from checkpoints/<name>/last.pt")
     parser.add_argument("--init", help="start from these weights instead of a random initialisation")
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="seed for initialisation, batch order and dropout instead of the config's; "
+        "outputs go to <name>_seed<N>. The dataset and the train/val split stay the config's",
+    )
     args = parser.parse_args()
 
     cfg = load_config(args.config)
+    seed = cfg["seed"]
+    if args.seed is not None:
+        seed = args.seed
+        cfg["name"] += f"_seed{seed}"
     t = cfg["train"]
     device = pick_device()
-    seed_everything(cfg["seed"])
+    seed_everything(seed)
     run_dir, ckpt_dir = f"runs/{cfg['name']}", f"checkpoints/{cfg['name']}"
     os.makedirs(ckpt_dir, exist_ok=True)
 
@@ -103,7 +113,7 @@ def main():
     warmup = max(1, int(t["warmup_frac"] * total_steps))
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_factor(s, total_steps, warmup))
     bf16 = t["bf16"] and device.type == "cuda"
-    shuffle = torch.Generator().manual_seed(cfg["seed"])
+    shuffle = torch.Generator().manual_seed(seed)
 
     start_epoch, step = 0, 0
     if args.resume:
@@ -115,8 +125,9 @@ def main():
         start_epoch, step = ckpt["epoch"], ckpt["step"]
 
     writer = SummaryWriter(run_dir)
+    writer.add_text("seed", str(seed))
     print(
-        f"device={device} clips={len(windows.train)} train / {len(windows.val)} val, "
+        f"device={device} seed={seed} clips={len(windows.train)} train / {len(windows.val)} val, "
         f"{steps_per_epoch} steps/epoch x {t['epochs']} epochs = {total_steps} steps",
         flush=True,
     )
@@ -180,6 +191,7 @@ def main():
             # what lewm.plan and lewm.probe need besides the weights; statistics of every row of the dataset
             "action_mean": windows.action_mean,
             "action_std": windows.action_std,
+            "seed": seed,
             "opt": opt.state_dict(),
             "sched": sched.state_dict(),
             "shuffle": shuffle.get_state(),
@@ -188,7 +200,7 @@ def main():
         }
         torch.save(ckpt, f"{ckpt_dir}/last.pt")
         if (epoch + 1) % t["save_every_epochs"] == 0 or last:
-            keep = ("model", "action_mean", "action_std")
+            keep = ("model", "action_mean", "action_std", "seed")
             torch.save({k: ckpt[k] for k in keep}, f"{ckpt_dir}/epoch_{epoch + 1}.pt")
         tick = time.time()  # do not count validation / planning in the throughput figure
     writer.close()
