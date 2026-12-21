@@ -1,0 +1,9 @@
+# First GPU run: paper.yaml on the schedule the paper text describes, 10 epochs
+# instead of the released default of 100 (51,750 steps instead of 517,500).
+base: paper.yaml
+name: paper_10ep
+
+train:
+  epochs: 10
+  eval_every_epochs: 1   # planning success (50 episodes, BatchNorm statistics refreshed) after every epoch
+  save_every_epochs: 1   # epoch_10.pt is the final checkpoint

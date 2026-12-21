@@ -1,0 +1,25 @@
+[project]
+name = "schema-world-model"
+version = "0.1.0"
+description = "LeWorldModel (arXiv 2603.19312) TwoRoom reproduction: a JEPA world-model baseline"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "einops>=0.8.2",
+    "imageio>=2.38.2",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "opencv-python-headless>=5.1.0.95",
+    "pyyaml>=6.0.4",
+    "stable-worldmodel>=0.1.1",
+    "tensorboard>=2.22.0",
+    "torch>=2.15.0",
+    "tqdm>=4.70.1",
+    "transformers>=4.50,<5",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

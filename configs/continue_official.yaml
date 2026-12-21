@@ -1,0 +1,16 @@
+# Check of the training step at full resolution: continue the authors' checkpoint
+# with our loop for about 190 steps (run with --init) and see whether the loss,
+# planning success and position probe hold. Not a from-scratch result.
+base: paper.yaml
+name: continue_official
+
+data:
+  episodes: 300          # about 190 steps at batch 64
+  target_other_room: false  # the data the authors' checkpoint fits (README, "Which data")
+
+train:
+  epochs: 1
+  batch_size: 64         # 128 does not fit in 24 GB at 224 px without bf16
+  log_every: 1           # step 1 is the loss before any update
+  eval_every_epochs: 1
+  save_every_epochs: 1
