@@ -16,12 +16,43 @@ so they cannot collapse. Planning is CEM in latent space toward the embedding of
 | Training step at 224 px, check 1: authors' weights through our batches and loss | done; passes |
 | Training step at 224 px, check 2: continue training the authors' checkpoint with our loop | done; planning, the probe and the embedding statistics hold. The prediction loss falls: two thirds of that is the small training set's action normalisation, the remaining 17 to 31% on held-out episodes is not explained |
 | Smoke test of training from scratch (112 px, 2 epochs) | done; the loop runs and does not collapse. Too short to show planning |
-| Training from scratch to the paper's number | **not done.** The first GPU run is prepared (`configs/paper_10ep.yaml`, commands below) and not started. The CUDA and bf16 path has never been executed |
+| Training from scratch to the paper's number | done for the 10-epoch schedule, one seed: 86.2% planning success on 500 episodes against the paper's 87% (`configs/paper_10ep.yaml`, one L40S, 2026-12-20). The released 100-epoch schedule has not been run |
 
-No model trained from scratch by this repo has been compared with the paper. Everything below that
-matches the paper uses the authors' weights.
+One model trained from scratch by this repo has been compared with the paper: a single seed on the
+10-epoch schedule. The first table below is that model; the second uses the authors' weights.
 
 ## Results against the paper
+
+### The model trained here (10 epochs, one seed)
+
+`configs/paper_10ep.yaml` with seed 3072, trained on a RunPod L40S on 2026-12-20: 10,000 generated
+episodes with the target constraint, 51,750 steps. The final checkpoint is evaluated as released
+(stored BatchNorm statistics, 30 CEM iterations). The last column is the authors' checkpoint on
+the same data, episodes and code.
+
+| Measure | Paper | Model trained here | Authors' checkpoint |
+|---|---|---|---|
+| Planning success, 500 episodes | 87% on 50 episodes (error bar about ±2.5) | **86.2%** | 83.8% |
+| Planning success, 50 episodes | 87% | 94% | 92% |
+| Linear probe of agent position | MSE 0.008 ± 0.018, r 0.996 | MSE 0.004 ± 0.008, r 0.998 | MSE 0.007 ± 0.015, r 0.996 |
+| MLP probe of agent position | MSE 0.000 ± 0.000, r 1.000 | MSE 0.0004 ± 0.0011, r 0.9999 | MSE 0.0007 ± 0.0011, r 0.9998 |
+
+- The 500-episode figure is the one compared with the paper. Its standard error is 1.5 points, so
+  86.2% is within one standard error of 87%. It is one seed.
+- The default draw of 50 episodes is an easy one on this data: both models score about 8 points
+  more on it than on 500 episodes.
+- The 500-episode figure and the probe were computed on the pod. On the Mac only the 50-episode
+  figure was computed, from the fetched checkpoint.
+- The linear probe's error is half the paper's and half the authors' checkpoint's. Not investigated.
+- Planning success logged after each epoch (the same 50 start and goal pairs, refreshed BatchNorm
+  statistics) was 98, 94, 94, 92, 94, 88, 92, 94, 90 and 90%, while the prediction loss on
+  validation clips fell from 0.021 to 0.006. On this draw planning did not improve after the first
+  epoch. Whether that holds on 500 episodes has not been checked; all ten checkpoints are kept.
+- At the end of the schedule the stored BatchNorm statistics fit the weights: the validation
+  prediction loss is 0.0068 with them and 0.0063 with re-estimated ones (`lewm.check_bn`).
+- Curves: `docs/figures/paper_10ep_curves.png`.
+
+### The authors' checkpoint
 
 All rows use the authors' released TwoRoom checkpoint (`quentinll/lewm-tworooms`), evaluated by the
 code in this repo on data generated in this repo.
@@ -279,7 +310,7 @@ cached in `data/`. `data/`, `checkpoints/` and `runs/` are git-ignored. The Pyth
   checkpoint evaluated as released, 12% for random actions on the same 50. That is not a planning
   result.
 
-### First GPU run: 10 epochs on RunPod (prepared, not started)
+### First GPU run: 10 epochs on RunPod (run on 2026-12-20)
 
 `configs/paper_10ep.yaml` is `paper.yaml` (224 px, batch 128, bf16, 10,000 episodes with the target
 constraint) on the 10-epoch schedule the paper text describes: 51,750 steps. After every epoch,
@@ -308,7 +339,7 @@ checked, so the pod gets the Mac's file and its checksum is verified there.
 git archive --format=tar.gz -o /tmp/schema-world-model.tar.gz tworoom-baseline
 scp -P <port> /tmp/schema-world-model.tar.gz data/tworoom_10000ep_seed3072_otherroom.npz root@<pod-ip>:/workspace/
 
-# 2. On the pod: set up, then check the GPU path, which has never been executed (about 15 min)
+# 2. On the pod: set up, then check the GPU path (about 15 min)
 cd /workspace && mkdir schema-world-model && tar -xzf schema-world-model.tar.gz -C schema-world-model
 cd schema-world-model && mkdir data && mv ../tworoom_10000ep_seed3072_otherroom.npz data/
 echo "95360f71c8e571eb9c4d10756f70e3be27b865cf257e2a18e173110ed4a02f46  data/tworoom_10000ep_seed3072_otherroom.npz" \
@@ -354,16 +385,16 @@ Stop points:
 
 The number to compare with the paper's 87% is `success_rate` in `runs/paper_10ep/plan_500.json`.
 
-Expected cost. The training speed is an estimate from published ViT-Tiny training speeds
-(1,500 to 3,500 frames per second on this class of card), not a measurement.
+Time and cost. The estimate was made before the run from published ViT-Tiny training speeds
+(1,500 to 3,500 frames per second on this class of card). The measured column is from the run's log.
 
-| Stage | Time |
-|---|---|
-| Setup, tests, smoke run | 0.25 h |
-| Training, 51,750 steps of 512 frames | 2.1 to 4.9 h |
-| Validation and planning logs after each epoch | 0.4 to 0.8 h |
-| Final evaluation on 500 episodes, `check_bn`, position probe | 0.3 to 0.5 h |
-| Total | about 3 to 6.5 h |
+| Stage | Estimate | Measured |
+|---|---|---|
+| Setup, tests, smoke run | 0.25 h | not recorded |
+| Training, 51,750 steps of 512 frames | 2.1 to 4.9 h | 3.0 h at 2,469 frames per second |
+| Validation and planning logs after each epoch | 0.4 to 0.8 h | 0.3 h |
+| Final evaluation on 500 episodes, `check_bn`, position probe | 0.3 to 0.5 h | 284 s for the 500 episodes; the rest not recorded |
+| Total | about 3 to 6.5 h | not recorded |
 
 At the L40S rates third-party trackers listed in December 2026, $1.09 per hour on Secure Cloud and
 $0.79 on Community Cloud, that is $3.30 to $7.10 or $2.40 to $5.10. Check the current rate on
