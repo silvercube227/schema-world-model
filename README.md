@@ -292,16 +292,26 @@ schedule (517,500 steps), with planning logged and a checkpoint saved every 10 e
 those of the config. The seed is printed in the first log line, written to TensorBoard and stored
 in every checkpoint; without the option it is the config's 3072.
 
-Pod: one L40S (48 GB), a PyTorch template, 30 GB container disk, SSH over exposed TCP.
+Pod: one L40S (48 GB), a PyTorch template, 30 GB container disk, a 20 GB volume at `/workspace`,
+SSH over exposed TCP. The run uses about 8 GB of the volume: 6.6 GB of Python packages (unpacked
+sizes read from the wheels in `uv.lock`), 1.3 GB of checkpoints, 15 MB of data. uv keeps a second
+copy of the packages in its cache on the container disk.
+
+The dataset is not tracked, so it is copied. `lewm.train` would collect it when the file is missing
+(81 s on the M4), and collection is seeded: collecting it twice on the Mac gives the same file,
+byte for byte. Whether another CPU and operating system reproduce every float has not been
+checked, so the pod gets the Mac's file and its checksum is verified there.
 
 ```bash
-# On the Mac: send the tracked files. Data is regenerated on the pod (about 90 s).
+# On the Mac: send the tracked files and the dataset (15 MB)
 git archive --format=tar.gz -o /tmp/schema-world-model.tar.gz tworoom-baseline
-scp -P <port> /tmp/schema-world-model.tar.gz root@<pod-ip>:/workspace/
+scp -P <port> /tmp/schema-world-model.tar.gz data/tworoom_10000ep_seed3072_otherroom.npz root@<pod-ip>:/workspace/
 
 # On the pod: set up, then check the GPU path, which has never been executed (about 15 min)
 cd /workspace && mkdir schema-world-model && tar -xzf schema-world-model.tar.gz -C schema-world-model
-cd schema-world-model
+cd schema-world-model && mkdir data && mv ../tworoom_10000ep_seed3072_otherroom.npz data/
+echo "95360f71c8e571eb9c4d10756f70e3be27b865cf257e2a18e173110ed4a02f46  data/tworoom_10000ep_seed3072_otherroom.npz" \
+    | sha256sum -c                                             # must print OK
 curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env
 uv sync
 nvidia-smi --query-gpu=name,driver_version --format=csv
@@ -309,15 +319,19 @@ uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available
 uv run pytest                                                  # 23 passed, 1 skipped (no authors' checkpoint on the pod)
 uv run python -m lewm.train --config configs/smoke.yaml        # must print device=cuda seed=3072
 
+# Everything from here runs inside tmux, so a dropped SSH connection stops nothing.
+# Detach with Ctrl-b d. After a drop: log in again, then  tmux attach -t lewm
+command -v tmux || (apt-get update && apt-get install -y tmux)
+tmux new -s lewm
+
 # The run. Each log line prints frames/s: training hours = 7,360 / frames per second
-nohup uv run python -m lewm.train --config configs/paper_10ep.yaml > train_10ep.log 2>&1 &
-tail -f train_10ep.log                                         # add --resume to continue a stopped run
+uv run python -m lewm.train --config configs/paper_10ep.yaml 2>&1 | tee train_10ep.log   # --resume continues a stopped run
 
 # The final checkpoint, exactly as released: stored BatchNorm statistics, 30 CEM iterations
 W=checkpoints/paper_10ep/epoch_10.pt
 uv run python -m lewm.plan --config configs/paper_10ep.yaml --weights $W --episodes 500 \
     --out runs/paper_10ep/plan_500.json
-uv run python -m lewm.check_bn --config configs/paper_10ep.yaml --weights $W
+uv run python -m lewm.check_bn --config configs/paper_10ep.yaml --weights $W | tee runs/paper_10ep/check_bn.log
 uv run python -m lewm.probe position --config configs/paper_10ep.yaml --weights $W --out runs/paper_10ep/probes
 
 # On the Mac: fetch the results, then terminate the pod (a stopped pod still bills for its disk)
