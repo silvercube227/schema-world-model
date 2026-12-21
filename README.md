@@ -295,7 +295,8 @@ in every checkpoint; without the option it is the config's 3072.
 Pod: one L40S (48 GB), a PyTorch template, 30 GB container disk, a 20 GB volume at `/workspace`,
 SSH over exposed TCP. The run uses about 8 GB of the volume: 6.6 GB of Python packages (unpacked
 sizes read from the wheels in `uv.lock`), 1.3 GB of checkpoints, 15 MB of data. uv keeps a second
-copy of the packages in its cache on the container disk.
+copy of the packages in its cache on the container disk, and `uv sync` may warn that it copies
+instead of hard-linking; that is harmless.
 
 The dataset is not tracked, so it is copied. `lewm.train` would collect it when the file is missing
 (81 s on the M4), and collection is seeded: collecting it twice on the Mac gives the same file,
@@ -303,11 +304,11 @@ byte for byte. Whether another CPU and operating system reproduce every float ha
 checked, so the pod gets the Mac's file and its checksum is verified there.
 
 ```bash
-# On the Mac: send the tracked files and the dataset (15 MB)
+# 1. On the Mac, in the repository: send the tracked files and the dataset (15 MB)
 git archive --format=tar.gz -o /tmp/schema-world-model.tar.gz tworoom-baseline
 scp -P <port> /tmp/schema-world-model.tar.gz data/tworoom_10000ep_seed3072_otherroom.npz root@<pod-ip>:/workspace/
 
-# On the pod: set up, then check the GPU path, which has never been executed (about 15 min)
+# 2. On the pod: set up, then check the GPU path, which has never been executed (about 15 min)
 cd /workspace && mkdir schema-world-model && tar -xzf schema-world-model.tar.gz -C schema-world-model
 cd schema-world-model && mkdir data && mv ../tworoom_10000ep_seed3072_otherroom.npz data/
 echo "95360f71c8e571eb9c4d10756f70e3be27b865cf257e2a18e173110ed4a02f46  data/tworoom_10000ep_seed3072_otherroom.npz" \
@@ -324,26 +325,34 @@ uv run python -m lewm.train --config configs/smoke.yaml        # must print devi
 command -v tmux || (apt-get update && apt-get install -y tmux)
 tmux new -s lewm
 
-# The run. Each log line prints frames/s: training hours = 7,360 / frames per second
+# 3. The run (inside tmux). Each log line prints frames/s: training hours = 7,360 / frames per second
 uv run python -m lewm.train --config configs/paper_10ep.yaml 2>&1 | tee train_10ep.log   # --resume continues a stopped run
 
-# The final checkpoint, exactly as released: stored BatchNorm statistics, 30 CEM iterations
+# 4. The final checkpoint (inside tmux), exactly as released: stored BatchNorm statistics, 30 CEM iterations
 W=checkpoints/paper_10ep/epoch_10.pt
 uv run python -m lewm.plan --config configs/paper_10ep.yaml --weights $W --episodes 500 \
     --out runs/paper_10ep/plan_500.json
 uv run python -m lewm.check_bn --config configs/paper_10ep.yaml --weights $W | tee runs/paper_10ep/check_bn.log
 uv run python -m lewm.probe position --config configs/paper_10ep.yaml --weights $W --out runs/paper_10ep/probes
 
-# On the Mac: fetch the results, then terminate the pod (a stopped pod still bills for its disk)
+# 5. On the Mac: fetch the results, then terminate the pod (a stopped pod still bills for its disk)
 scp -P <port> -r root@<pod-ip>:/workspace/schema-world-model/runs/paper_10ep runs/
 scp -P <port> root@<pod-ip>:/workspace/schema-world-model/train_10ep.log runs/paper_10ep/
 mkdir -p checkpoints/paper_10ep                                # ten checkpoints, 720 MB
 scp -P <port> "root@<pod-ip>:/workspace/schema-world-model/checkpoints/paper_10ep/epoch_*.pt" checkpoints/paper_10ep/
 ```
 
-The lockfile installs PyTorch 2.15 with CUDA 13 libraries on Linux, which need a recent NVIDIA
-driver on the host. If `torch.cuda.is_available()` prints `False`, stop there and take another
-pod: the code would otherwise fall back to the CPU.
+Stop points:
+
+- **Checksum (step 2).** If `sha256sum -c` does not print `OK`, stop: the dataset is missing or is
+  not the Mac's file, and `lewm.train` would silently collect its own.
+- **GPU (step 2).** If `torch.cuda.is_available()` prints `False`, stop and take another pod. The
+  lockfile installs PyTorch 2.15 with CUDA 13 libraries on Linux, which need a recent NVIDIA driver
+  on the host, and the code would otherwise fall back to the CPU.
+- **Speed (step 3).** If the log shows fewer than 1,000 frames per second, training alone would
+  pass 7 hours: stop and look at why.
+
+The number to compare with the paper's 87% is `success_rate` in `runs/paper_10ep/plan_500.json`.
 
 Expected cost. The training speed is an estimate from published ViT-Tiny training speeds
 (1,500 to 3,500 frames per second on this class of card), not a measurement.
@@ -358,8 +367,7 @@ Expected cost. The training speed is an estimate from published ViT-Tiny trainin
 
 At the L40S rates third-party trackers listed in December 2026, $1.09 per hour on Secure Cloud and
 $0.79 on Community Cloud, that is $3.30 to $7.10 or $2.40 to $5.10. Check the current rate on
-RunPod's pricing page. If the log shows fewer than 1,000 frames per second, training alone would
-pass 7 hours: stop and look at why.
+RunPod's pricing page.
 
 ## What the two probes show (authors' checkpoint)
 
